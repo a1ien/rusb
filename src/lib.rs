@@ -87,6 +87,13 @@ pub fn set_log_level(level: LogLevel) {
     }
 }
 
+/// Sets the log callback of a `libusb` global context.
+///
+/// Alternatively, for a specific context [`context::UsbContext::set_log_callback`] can be used.
+pub fn set_global_log_callback(level: LogLevel, log_callback: context::LogCallback) {
+    context::set_log_callback(std::ptr::null_mut(), log_callback);
+}
+
 /// Convenience function to open a device by its vendor ID and product ID.
 /// Using global context
 ///
