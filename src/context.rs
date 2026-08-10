@@ -48,7 +48,7 @@ impl Drop for ContextInner {
 unsafe impl Sync for Context {}
 unsafe impl Send for Context {}
 
-type LogCallback = Box<dyn Fn(LogLevel, String)>;
+pub(crate) type LogCallback = Box<dyn Fn(LogLevel, String)>;
 
 struct LogCallbackMap {
     map: std::collections::HashMap<*mut libusb_context, LogCallback>,
@@ -82,6 +82,26 @@ extern "system" fn static_log_callback(
                 logger(LogLevel::from_c_int(level), log_message);
             }
         }
+    }
+}
+
+/// Register a logger for a context or globally with [`libusb_set_log_cb`] and [`LOG_CALLBACK_MAP`].
+///
+/// See also
+/// <https://libusb.sourceforge.io/api-1.0/group__libusb__lib.html#ga2efb66b8f16ffb0851f3907794c06e20>
+pub(crate) fn set_log_callback(context: *mut libusb_context, log_callback: LogCallback) {
+    let log_callback_map = LOG_CALLBACK_MAP.get_or_init(|| Mutex::new(LogCallbackMap::new()));
+    if let Ok(mut locked_table) = log_callback_map.lock() {
+        locked_table.map.insert(context, log_callback);
+    }
+
+    let mode = if context.is_null() {
+        LogCallbackMode::Global
+    } else {
+        LogCallbackMode::Context
+    };
+    unsafe {
+        libusb_set_log_cb(context, Some(static_log_callback), mode.as_c_int());
     }
 }
 
@@ -144,15 +164,8 @@ pub trait UsbContext: Clone + Sized + Send + Sync {
         }
     }
 
-    fn set_log_callback(&mut self, log_callback: LogCallback, mode: LogCallbackMode) {
-        let log_callback_map = LOG_CALLBACK_MAP.get_or_init(|| Mutex::new(LogCallbackMap::new()));
-        if let Ok(mut locked_table) = log_callback_map.lock() {
-            locked_table.map.insert(self.as_raw(), log_callback);
-        }
-
-        unsafe {
-            libusb_set_log_cb(self.as_raw(), Some(static_log_callback), mode.as_c_int());
-        }
+    fn set_log_callback(&mut self, log_callback: LogCallback) {
+        set_log_callback(self.as_raw(), log_callback);
     }
 
     /// Register a callback to be called on hotplug events. The callback's
