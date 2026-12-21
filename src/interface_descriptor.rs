@@ -101,8 +101,11 @@ impl<'a> InterfaceDescriptor<'a> {
 
     /// Returns an iterator over the interface's endpoint descriptors.
     pub fn endpoint_descriptors(&self) -> EndpointDescriptors<'a> {
+        // libusb < 1.0.30 may give a number of endpoints with a null pointer if
+        // descriptors are truncated (CVE-2026-23679)
         let endpoints = match self.descriptor.bNumEndpoints {
             0 => &[],
+            _ if self.descriptor.endpoint.is_null() => &[],
             n => unsafe { slice::from_raw_parts(self.descriptor.endpoint, n as usize) },
         };
 
@@ -272,6 +275,15 @@ mod test {
                 .map(|setting| setting.num_endpoints())
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn it_handles_null_endpoints() {
+        let libusb_interface = interface!(interface_descriptor!(bNumEndpoints: 2));
+        let interface = unsafe { super::from_libusb(&libusb_interface) };
+
+        let descriptor = interface.descriptors().next().unwrap();
+        assert_eq!(0, descriptor.endpoint_descriptors().count());
     }
 
     #[test]
